@@ -20,22 +20,23 @@ on:
         description: 'Password RDP yang lu mau'
         required: true
         default: 'CoCo1Dev'
-
+        
 jobs:
   windows:
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
-      - name: Cek Image Yang Dipull
+      - name: Cek Yang Dipull
         run: |
           echo "Pilihan lu: ${{ inputs.windows-version }}"
-          echo "Image yang dipull: ghcr.io/dockur/windows:${{ inputs.windows-version }}"
+          echo "Image: ghcr.io/dockur/windows:latest (SELALU INI)"
+          echo "VERSION di dalem Docker: ${{ inputs.windows-version }}"
 
       - name: Jalankan Windows Docker
         run: |
-          echo "=== PULL IMAGE: ghcr.io/dockur/windows:${{ inputs.windows-version }} ==="
-          docker pull ghcr.io/dockur/windows:${{ inputs.windows-version }}
+          echo "=== PULL IMAGE: ghcr.io/dockur/windows:latest ==="
+          docker pull ghcr.io/dockur/windows:latest
 
           echo "=== RUN CONTAINER ==="
           docker run -d --name windows \
@@ -49,7 +50,7 @@ jobs:
             -p 3389:3389 \
             -v ${{ github.workspace }}/storage:/storage \
             --stop-timeout 120 \
-            ghcr.io/dockur/windows:${{ inputs.windows-version }}
+            ghcr.io/dockur/windows:latest
 
           sleep 10
           docker ps -a
@@ -65,7 +66,7 @@ jobs:
         run: |
           echo "======================================"
           echo "Windows: ${{ inputs.windows-version }}"
-          echo "Image: ghcr.io/dockur/windows:${{ inputs.windows-version }}"
+          echo "Image: ghcr.io/dockur/windows:latest"
           echo "Username: ${{ inputs.username }}"
           echo "Password: ${{ inputs.password }}"
           echo "======================================"
