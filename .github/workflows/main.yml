@@ -9,9 +9,9 @@ on:
         default: '11l'
         type: choice
         options:
-          - 11l
-          - 10l
-          - 2019
+                    - 11l
+                    - 10l
+                    - 2019
       username:
         description: 'Username RDP'
         required: true
@@ -20,6 +20,10 @@ on:
         description: 'Password RDP'
         required: true
         default: 'CoCo1Dev'
+      tailscale-authkey:
+        description: 'Tailscale Auth Key (dari tailscale.com/admin -> Settings -> Keys -> Generate Auth Key)'
+        required: true
+        default: ''
 
 jobs:
   windows:
@@ -27,15 +31,18 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Cek Yang Dipull
+            - name: Cek Yang Dipull
         run: |
-          echo "Pilihan lu: ${{ inputs.windows-version }}"
+          echo "======================================"
+          echo "Windows: ${{ inputs.windows-version }}"
           echo "Image: ghcr.io/dockur/windows:latest (SELALU INI)"
           echo "VERSION: ${{ inputs.windows-version }}"
           echo "Username: ${{ inputs.username }}"
           echo "Password: ${{ inputs.password }}"
+          echo "Tailscale: Pake Auth Key dari input"
+          echo "======================================"
 
-      - name: Jalankan Windows Docker
+            - name: Jalankan Windows Docker
         run: |
           echo "=== PULL IMAGE: ghcr.io/dockur/windows:latest ==="
           docker pull ghcr.io/dockur/windows:latest
@@ -58,42 +65,33 @@ jobs:
           docker ps -a
           docker logs windows --tail 100
 
-      - name: Pinggy Auto Restart 58m59s + Tahan 6 Jam + Full Log
+            - name: Tailscale Up + Tahan 6 Jam + Full Log
+        env:
+          TS_AUTHKEY: ${{ inputs.tailscale-authkey }}
         run: |
-          echo "======================================"
-          echo "Windows: ${{ inputs.windows-version }}"
-          echo "Image: ghcr.io/dockur/windows:latest"
-          echo "Username: ${{ inputs.username }}"
-          echo "Password: ${{ inputs.password }}"
-          echo "Pinggy: Auto Restart tiap 58m59s, NO NOTIF"
-          echo "======================================"
+          echo "=== INSTALL TAILSCALE ==="
+          curl -fsSL https://tailscale.com/install.sh | sh
 
-          sudo apt-get update -qq && sudo apt-get install -y -qq openssh-client > /dev/null 2>&1
+          echo "=== TAILSCALE UP ==="
+          sudo tailscale up --authkey=${TS_AUTHKEY} --hostname=windows-${{ inputs.windows-version }} --accept-routes --accept-dns=false
 
-          start_pinggy() {
-            echo "=== [$(date)] START PINGGY BARU ==="
-            pkill -f "a.pinggy.io" || true
-            pkill -f "localhost.run" || true
-            sleep 2
-            > tunnel-rdp.log
-            > tunnel-web.log
+          sleep 5
 
-            # Pinggy jalan di Ubuntu host, forward ke port 3389 Windows Dockur
-            ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p 443 -R0:localhost:3389 -L4300:localhost:4300 a.pinggy.io > tunnel-rdp.log 2>&1 &
-            ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R 80:localhost:8006 nokey@localhost.run > tunnel-web.log 2>&1 &
+          echo "========== FULL LOG TAILSCALE =========="
+          sudo tailscale status
+          echo "------------------------------------------"
+          sudo tailscale ip -4
+          echo "------------------------------------------"
+          ip addr show tailscale0 || true
+          echo "=========================================="
 
-            sleep 20
-            echo "========== FULL LOG TUNNEL RDP =========="
-            cat tunnel-rdp.log
-            echo "========== FULL LOG TUNNEL WEB =========="
-            cat tunnel-web.log
-            echo ">>> LINK RDP BARU: $(grep -o "a.pinggy.io:[0-9]*" tunnel-rdp.log | tail -1) <<<"
-            echo ">>> LINK WEB BARU: $(grep -o "https://.*lhr.life" tunnel-web.log | tail -1) <<<"
-          }
+          TS_IP=$(sudo tailscale ip -4)
+          echo ">>> TAILSCALE IP: $TS_IP <<<"
+          echo ">>> RDP: $TS_IP:3389 <<<"
+          echo ">>> WEB: http://$TS_IP:8006 <<<"
+          echo ">>> USER: ${{ inputs.username }} / PASS: ${{ inputs.password }} <<<"
 
-          # Start pertama
-          start_pinggy
-
+          echo "=== Tahan 6 jam ==="
           START_TIME=$(date +%s)
           while true; do
             ELAPSED=$(( $(date +%s) - START_TIME ))
@@ -101,22 +99,14 @@ jobs:
               echo "Udah 6 jam, selesai."
               break
             fi
-
             echo "----- [MENIT $((ELAPSED/60)) / 360] $(date) -----"
+            echo "--- DOCKER STATUS ---"
             docker ps --filter name=windows --format "{{.Status}}"
             docker logs windows --tail 10
-            echo "--- TUNNEL RDP LOG (FULL) ---"
-            cat tunnel-rdp.log
-            echo "--- TUNNEL WEB LOG (FULL) ---"
-            cat tunnel-web.log
-
-            # Tunggu 58m59s = 3539 detik, dibagi 29x sleep 122 detik
-            for j in $(seq 1 29); do
-              sleep 122
-              echo "--- [CEK] $(date) - Pinggy masih jalan, sisa ke restart: $((3539 - j*122)) detik ---"
-              cat tunnel-rdp.log | tail -5
-            done
-
-            echo "===== UDAH 58m59s, RESTART PINGGY BIAR NGGAK EXPIRE ====="
-            start_pinggy
+            echo "--- TAILSCALE STATUS (FULL) ---"
+            sudo tailscale status
+            echo "--- TAILSCALE IP ---"
+            sudo tailscale ip -4
+            echo ">>> RDP: $(sudo tailscale ip -4):3389 | USER: ${{ inputs.username }} | PASS: ${{ inputs.password }} <<<"
+            sleep 120
           done
