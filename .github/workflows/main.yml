@@ -13,14 +13,14 @@ on:
           - 10l
           - 2019
       username:
-        description: 'Username RDP yang lu mau'
+        description: 'Username RDP'
         required: true
         default: 'cocodev'
       password:
-        description: 'Password RDP yang lu mau'
+        description: 'Password RDP'
         required: true
         default: 'CoCo1Dev'
-        
+
 jobs:
   windows:
     runs-on: ubuntu-latest
@@ -31,7 +31,9 @@ jobs:
         run: |
           echo "Pilihan lu: ${{ inputs.windows-version }}"
           echo "Image: ghcr.io/dockur/windows:latest (SELALU INI)"
-          echo "VERSION di dalem Docker: ${{ inputs.windows-version }}"
+          echo "VERSION: ${{ inputs.windows-version }}"
+          echo "Username: ${{ inputs.username }}"
+          echo "Password: ${{ inputs.password }}"
 
       - name: Jalankan Windows Docker
         run: |
@@ -56,44 +58,65 @@ jobs:
           docker ps -a
           docker logs windows --tail 100
 
-      - name: Install Cloudflared
-        run: |
-          curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o cloudflared
-          chmod +x cloudflared
-          ./cloudflared --version
-
-      - name: Tunnel RDP + Tahan 6 Jam + Full Log
+      - name: Pinggy Auto Restart 58m59s + Tahan 6 Jam + Full Log
         run: |
           echo "======================================"
           echo "Windows: ${{ inputs.windows-version }}"
           echo "Image: ghcr.io/dockur/windows:latest"
           echo "Username: ${{ inputs.username }}"
           echo "Password: ${{ inputs.password }}"
+          echo "Pinggy: Auto Restart tiap 58m59s, NO NOTIF"
           echo "======================================"
 
-          echo "=== START CLOUDFLARED TUNNEL RDP 3389 ==="
-          ./cloudflared tunnel --url tcp://localhost:3389 --loglevel debug > tunnel-rdp.log 2>&1 &
-          
-          echo "=== START CLOUDFLARED TUNNEL WEB 8006 ==="
-          ./cloudflared tunnel --url http://localhost:8006 --loglevel debug > tunnel-web.log 2>&1 &
+          sudo apt-get update -qq && sudo apt-get install -y -qq openssh-client > /dev/null 2>&1
 
-          sleep 15
-          echo "========== FULL LOG TUNNEL RDP =========="
-          cat tunnel-rdp.log
-          echo "========== FULL LOG TUNNEL WEB =========="
-          cat tunnel-web.log
+          start_pinggy() {
+            echo "=== [$(date)] START PINGGY BARU ==="
+            pkill -f "a.pinggy.io" || true
+            pkill -f "localhost.run" || true
+            sleep 2
+            > tunnel-rdp.log
+            > tunnel-web.log
 
-          for i in $(seq 1 180); do
-            echo "----- [MENIT $((i*2)) / 360] $(date) -----"
+            # Pinggy jalan di Ubuntu host, forward ke port 3389 Windows Dockur
+            ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p 443 -R0:localhost:3389 -L4300:localhost:4300 a.pinggy.io > tunnel-rdp.log 2>&1 &
+            ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R 80:localhost:8006 nokey@localhost.run > tunnel-web.log 2>&1 &
+
+            sleep 20
+            echo "========== FULL LOG TUNNEL RDP =========="
+            cat tunnel-rdp.log
+            echo "========== FULL LOG TUNNEL WEB =========="
+            cat tunnel-web.log
+            echo ">>> LINK RDP BARU: $(grep -o "a.pinggy.io:[0-9]*" tunnel-rdp.log | tail -1) <<<"
+            echo ">>> LINK WEB BARU: $(grep -o "https://.*lhr.life" tunnel-web.log | tail -1) <<<"
+          }
+
+          # Start pertama
+          start_pinggy
+
+          START_TIME=$(date +%s)
+          while true; do
+            ELAPSED=$(( $(date +%s) - START_TIME ))
+            if [ $ELAPSED -ge 21600 ]; then
+              echo "Udah 6 jam, selesai."
+              break
+            fi
+
+            echo "----- [MENIT $((ELAPSED/60)) / 360] $(date) -----"
             docker ps --filter name=windows --format "{{.Status}}"
-            docker logs windows --tail 20
+            docker logs windows --tail 10
             echo "--- TUNNEL RDP LOG (FULL) ---"
             cat tunnel-rdp.log
             echo "--- TUNNEL WEB LOG (FULL) ---"
             cat tunnel-web.log
-            echo "--- LINK RDP ---"
-            grep -o "https://.*trycloudflare.com" tunnel-rdp.log | tail -1
-            echo "--- LINK WEB ---"
-            grep -o "https://.*trycloudflare.com" tunnel-web.log | tail -1
-            sleep 120
+
+            # Tunggu 58m59s = 3539 detik, dibagi 29x sleep 122 detik
+            for j in $(seq 1 29); do
+              sleep 122
+              echo "--- [CEK] $(date) - Pinggy masih jalan, sisa ke restart: $((3539 - j*122)) detik ---"
+              cat tunnel-rdp.log | tail -5
+            done
+
+            echo "===== UDAH 58m59s, RESTART PINGGY BIAR NGGAK EXPIRE ====="
+            start_pinggy
           done
