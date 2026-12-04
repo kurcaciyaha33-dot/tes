@@ -15,11 +15,11 @@ on:
       username:
         description: 'Username RDP yang lu mau'
         required: true
-        default: 'user'
+        default: 'cocodev'
       password:
         description: 'Password RDP yang lu mau'
         required: true
-        default: 'password123'
+        default: 'CoCo1Dev'
 
 jobs:
   windows:
@@ -48,7 +48,7 @@ jobs:
             -p 3389:3389 \
             -v ${{ github.workspace }}/storage:/storage \
             --stop-timeout 120 \
-            dockur/windows:latest
+            ghcr.io/dockur/windows:latest
 
           echo "Tunggu Windows install..."
           sleep 30
