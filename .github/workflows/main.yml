@@ -24,22 +24,23 @@ on:
 jobs:
   windows:
     runs-on: ubuntu-latest
-    timeout-minutes: 360 # 6 jam maksimal GitHub
+    timeout-minutes: 360
 
     steps:
-      - name: Map Pilihan ke VERSION dockur
-        id: map
+      - name: Cek Image Yang Dipull
         run: |
-          if [ "${{ inputs.windows-version }}" = "11l" ]; then echo "version=11" >> $GITHUB_OUTPUT; fi
-          if [ "${{ inputs.windows-version }}" = "10l" ]; then echo "version=10" >> $GITHUB_OUTPUT; fi
-          if [ "${{ inputs.windows-version }}" = "2019" ]; then echo "version=2019" >> $GITHUB_OUTPUT; fi
-          echo "VERSION yang dipake: ${{ steps.map.outputs.version }}"
+          echo "Pilihan lu: ${{ inputs.windows-version }}"
+          echo "Image yang dipull: ghcr.io/dockur/windows:${{ inputs.windows-version }}"
 
       - name: Jalankan Windows Docker
         run: |
+          echo "=== PULL IMAGE: ghcr.io/dockur/windows:${{ inputs.windows-version }} ==="
+          docker pull ghcr.io/dockur/windows:${{ inputs.windows-version }}
+
+          echo "=== RUN CONTAINER ==="
           docker run -d --name windows \
             --privileged \
-            -e VERSION="${{ steps.map.outputs.version }}" \
+            -e VERSION="${{ inputs.windows-version }}" \
             -e USERNAME="${{ inputs.username }}" \
             -e PASSWORD="${{ inputs.password }}" \
             -e RAM_SIZE="4G" \
@@ -48,40 +49,50 @@ jobs:
             -p 3389:3389 \
             -v ${{ github.workspace }}/storage:/storage \
             --stop-timeout 120 \
-            ghcr.io/dockur/windows:latest
+            ghcr.io/dockur/windows:${{ inputs.windows-version }}
 
-          echo "Tunggu Windows install..."
-          sleep 30
-          docker ps
-          docker logs windows --tail 50
+          sleep 10
+          docker ps -a
+          docker logs windows --tail 100
 
-      - name: Install Cloudflared buat Tunnel RDP
+      - name: Install Cloudflared
         run: |
           curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o cloudflared
           chmod +x cloudflared
+          ./cloudflared --version
 
-      - name: Tunnel RDP + Tahan 6 Jam
+      - name: Tunnel RDP + Tahan 6 Jam + Full Log
         run: |
           echo "======================================"
           echo "Windows: ${{ inputs.windows-version }}"
+          echo "Image: ghcr.io/dockur/windows:${{ inputs.windows-version }}"
           echo "Username: ${{ inputs.username }}"
           echo "Password: ${{ inputs.password }}"
           echo "======================================"
-          echo "RDP via Web: http://localhost:8006 di log, atau pake tunnel di bawah"
+
+          echo "=== START CLOUDFLARED TUNNEL RDP 3389 ==="
+          ./cloudflared tunnel --url tcp://localhost:3389 --loglevel debug > tunnel-rdp.log 2>&1 &
           
-          # Tunnel TCP 3389 buat RDP
-          ./cloudflared tunnel --url tcp://localhost:3389 > tunnel.log 2>&1 &
-          
-          sleep 10
-          cat tunnel.log
-          echo "COPY LINK trycloudflare.com DI ATAS BUAT RDP"
-          echo "Format RDP: tcp://xxxx.trycloudflare.com:port -> pake di RDP client"
-          
-          # Tahan 6 jam = 21600 detik
-          # Cek tiap 5 menit biar log nggak mati
-          for i in $(seq 1 72); do
-            echo "[$i/72] Masih jalan... $(date) - Windows ${{ inputs.windows-version }} - User: ${{ inputs.username }}"
+          echo "=== START CLOUDFLARED TUNNEL WEB 8006 ==="
+          ./cloudflared tunnel --url http://localhost:8006 --loglevel debug > tunnel-web.log 2>&1 &
+
+          sleep 15
+          echo "========== FULL LOG TUNNEL RDP =========="
+          cat tunnel-rdp.log
+          echo "========== FULL LOG TUNNEL WEB =========="
+          cat tunnel-web.log
+
+          for i in $(seq 1 180); do
+            echo "----- [MENIT $((i*2)) / 360] $(date) -----"
             docker ps --filter name=windows --format "{{.Status}}"
-            cat tunnel.log | grep trycloudflare | tail -1
-            sleep 300
+            docker logs windows --tail 20
+            echo "--- TUNNEL RDP LOG (FULL) ---"
+            cat tunnel-rdp.log
+            echo "--- TUNNEL WEB LOG (FULL) ---"
+            cat tunnel-web.log
+            echo "--- LINK RDP ---"
+            grep -o "https://.*trycloudflare.com" tunnel-rdp.log | tail -1
+            echo "--- LINK WEB ---"
+            grep -o "https://.*trycloudflare.com" tunnel-web.log | tail -1
+            sleep 120
           done
